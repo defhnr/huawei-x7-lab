@@ -3,6 +3,8 @@
 > [!WARNING]
 > **Projeto em desenvolvimento.** Este simulador educacional é independente, sem vínculo oficial com a Huawei ou a FiberSchool. Implementa parte da CLI da MA5800. Comandos, mensagens e parâmetros de fábrica podem divergir da versão V100R022C11 SPC200. O laboratório não gera tráfego GPON, OMCI ou PPPoE real. Use apenas dados fictícios e confira as [limitações conhecidas](#testes-e-limitações) antes de iniciar.
 
+![Capa do Huawei X7 Lab: OLT e terminal de estudo](docs/cover.svg)
+
 Simulador independente em Python para praticar configuração GPON/FTTH durante as aulas da FiberSchool. A identidade exibida é SmartAX MA5800-X7, MA5800V100R022C11, SPC200, programa e dados na Area A, frame 0. Não contém firmware nem estabelece conexão com uma OLT. Os dados são locais.
 
 ## Início rápido no Windows 10 x64
@@ -185,4 +187,3 @@ Com o servidor parado, execute `.\.venv\Scripts\python.exe -m unittest -v`. Os t
 - [Huawei, ficha oficial MA5800](https://carrier.huawei.com/dam/asset/view/ma5800-en.pdf) para plataforma, controladoras e uplinks. [Huawei, diagnóstico de ONUs](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_access/en/content/access/16_gpononu_failure_to_go_online/trouble_515105.html) para associação de SN, porta e descoberta.
 - [Apresentação técnica MA5800, cópia hospedada por terceiro](https://aleashop.es/documentacion/MA5800-Product.pdf#page=12) para as placas. [Commissioning and Configuration Guide V100R017C00](https://www.scribd.com/document/520168578/MA5800-V100R017C00-Commissioning-and-Configuration-Guide-01) para configuração e GPON. [Security Hardening and Maintenance Guide](https://www.scribd.com/document/741036857/MA5800-Security-Hardening-and-Maintenance-Guide-08) para vínculos MAC. Esses guias estão em espelhos externos e não certificam o patch solicitado.
 - [Material de treinamento MA5800](https://ro.scribd.com/document/446055033/GPON-MA5800), [exemplos de provisionamento](https://contrololt.com/docs/huawei-ma5800) e [exemplos de WAN](https://iatecnologia.net/como-provisionar-onu-olt-huawei/) complementam os exemplos de CLI. As variantes apoiadas apenas em material secundário precisam de conferência na referência específica da versão.
-
