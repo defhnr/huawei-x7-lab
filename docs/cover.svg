@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+<title id="title">Huawei X7 Lab</title><desc id="desc">Uma bancada para aprender GPON.. Ilustração de capa do projeto.</desc>
+<rect width="1200" height="360" fill="#f4f1e8"/>
+<rect x="16" y="16" width="1168" height="328" fill="none" stroke="#d4d0c4"/>
+<rect x="40" y="40" width="300" height="280" fill="#273f49"/>
+<g fill="none" stroke="#f4f1e8" stroke-width="3"><rect x="78" y="82" width="226" height="163"/><path d="M78 118H304M78 174H304M100 95H166M100 135V156M114 135V156M128 135V156M142 135V156M156 135V156M170 135V156M184 135V156M198 135V156M212 135V156M226 135V156"/></g><g fill="#e9bc66"><circle cx="275" cy="101" r="5"/><circle cx="275" cy="145" r="5"/><circle cx="256" cy="145" r="5"/></g><path d="M102 193L116 206L102 219M130 220H160" fill="none" stroke="#e9bc66" stroke-width="4"/><text x="68" y="294" fill="#f4f1e8" font-family="monospace" font-size="11" letter-spacing="1">EM DESENVOLVIMENTO</text>
+<g fill="#252820"><text x="390" y="88" font-family="monospace" font-size="15" letter-spacing="3">REDES / LABORATÓRIO</text>
+<text x="386" y="171" font-family="Georgia,serif" font-size="57">Huawei X7 Lab</text>
+<text x="390" y="219" font-family="Arial,sans-serif" font-size="22" fill="#5d665f">Uma bancada para aprender GPON.</text>
+<path d="M390 258H1138" stroke="#d4d0c4"/><text x="390" y="292" font-family="monospace" font-size="14" letter-spacing="1" fill="#5d665f">CARLOS HENRIQUE  /  PROJETOS</text></g></svg>
