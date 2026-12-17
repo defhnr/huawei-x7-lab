@@ -52,6 +52,7 @@ display alarm history all
 display mac-address
 display mac-address service-port <index>
 display terminal user all
+display terminal user name <user>
 display link-aggregation all
 save"""
 MODES = {
@@ -446,6 +447,7 @@ class CLI:
         if not line.strip():
             return ""
         a = options(self.mode, line, True)
+        auth.authorize(s, self.username, a)
         c = s["run"]
         if a[0] == "display":
             return self.show(s, c, a[1:])
@@ -473,8 +475,9 @@ class CLI:
                 else "Reboot and discard unsaved changes"
             ) + "? (y/n)[n]: "
         if a[:3] == ["terminal", "user", "name"]:
-            self.pending = []
-            return "User Name(length<6,15>): "
+            self.pending = {"kind": "user-create", "step": "name", "data": {}}
+            self.creating = False
+            return self.input_prompt()
         if a == ["sysman", "security", "extended-bios", "password", "all"]:
             self.pending = ["bios-password"]
             self.creating = True
@@ -487,10 +490,12 @@ class CLI:
 
     def answer(self, s, line):
         a = self.pending
+        if isinstance(a, dict) and a.get("kind") == "user-create":
+            return self.create_user(s, line)
         if a and a[0] in ("login-password", "bios-password"):
             kind = a[0]
             try:
-                auth.policy(line, 15 if kind == "bios-password" else 64)
+                auth.policy(line, 15 if kind == "bios-password" else 128)
                 if len(a) == 1:
                     if kind == "login-password":
                         check(
@@ -523,27 +528,87 @@ class CLI:
                 restart(s, s["saved"])
                 self.closed = True
             return ""
-        self.creating = False
-        if len(a) == 0:
+        raise ValueError("Resposta sem operação interativa ativa")
+
+    def input_prompt(self):
+        if not isinstance(self.pending, dict):
+            return "Password: " if self.creating else "Input: "
+        return {
+            "name": "User Name(length<6,15>): ",
+            "password": "User Password(length<12,128>): ",
+            "confirm": "Confirm Password(length<12,128>): ",
+            "profile": "User profile name(<=15 chars)[root]: ",
+            "level": "User's Level:\n  1. Common User  2. Operator  3. Administrator: ",
+            "reenter": "Permitted Reenter Number(0--4): ",
+            "info": "User's Appended Info(<=30 chars): ",
+            "repeat": "Repeat this operation? (y/n)[n]: ",
+        }[self.pending["step"]]
+
+    def create_user(self, s, line):
+        wizard = self.pending
+        data, step = wizard["data"], wizard["step"]
+        if step == "name":
             check(len(name(line)) in range(6, 16))
             check(
-                line != "root" and line not in s["run"]["users"], "Usuário já existente"
+                line not in s["run"]["users"] and line != "root", "Usuário já existente"
             )
-            self.pending = [line]
-            self.creating = True
-            return "User Password(length<12,64>): "
-        if len(a) == 1:
+            data["name"] = line
+            wizard["step"] = "password"
+        elif step == "password":
             auth.policy(line)
-            self.pending = a + [line]
-            self.creating = True
-            return "Confirm Password: "
-        check(a[1] == line, "Passwords differ")
-        add(
-            s["run"]["users"],
-            a[0],
-            {"hash": auth.encode(line), "must_change": True},
-        )
-        return "  Usuário local criado; a senha deverá ser alterada no primeiro login."
+            data["hash"] = auth.encode(line)
+            wizard["step"] = "confirm"
+        elif step == "confirm":
+            if not auth.verify(line, data["hash"]):
+                data.pop("hash")
+                wizard["step"] = "password"
+                raise ValueError("Passwords differ; digite novamente a senha")
+            wizard["step"] = "profile"
+        elif step == "profile":
+            check(
+                (line or "root") == "root",
+                "Somente o perfil root está implementado nesta bancada",
+            )
+            data["profile"] = "root"
+            wizard["step"] = "level"
+        elif step == "level":
+            level = int(num(line, 1, 3))
+            if self.username not in (None, "root"):
+                check(
+                    level < auth.attributes(s, self.username)["level"],
+                    "Só é possível criar usuário de nível inferior",
+                )
+            data["level"] = level
+            wizard["step"] = "reenter"
+        elif step == "reenter":
+            data["reenter"] = int(num(line, 0, 4))
+            wizard["step"] = "info"
+        elif step == "info":
+            check(
+                len(line) <= 30 and (not line or line.isprintable()),
+                "Use até 30 caracteres imprimíveis",
+            )
+            if data["name"] in s["run"]["users"]:
+                wizard.update(step="name", data={})
+                self.creating = False
+                raise ValueError("Usuário criado por outra sessão; escolha outro nome")
+            account = {k: v for k, v in data.items() if k != "name"}
+            account.update(info=line, must_change=True)
+            add(s["run"]["users"], data["name"], account)
+            wizard["step"] = "repeat"
+            wizard["data"] = {}
+            self.creating = False
+            return "  Adding user successfully\n" + self.input_prompt()
+        elif step == "repeat":
+            check(line.lower() in {"", "n", "y"}, "Responda y ou n")
+            if line.lower() == "y":
+                wizard.update(step="name", data={})
+            else:
+                self.pending = None
+                self.creating = False
+                return ""
+        self.creating = wizard["step"] in {"password", "confirm"}
+        return self.input_prompt()
 
     def change(self, s, c, a):
         h = a[0]
@@ -557,6 +622,12 @@ class CLI:
             s["offset"] = dt.timestamp() - time.time()
         elif h == "terminal":
             check(a[3] != "root", "O usuário root não pode ser removido")
+            if self.username not in (None, "root"):
+                check(
+                    auth.attributes(s, a[3])["level"]
+                    < auth.attributes(s, self.username)["level"],
+                    "Só é possível remover usuário de nível inferior",
+                )
             del c["users"][a[3]]
         elif h == "board":
             ids = [
@@ -959,7 +1030,24 @@ class CLI:
                 ],
             )
         if h == "terminal":
-            return table("Name", [(k,) for k in ["root", *c["users"]]])
+            names = ["root", *c["users"]] if a[-1] == "all" else [a[-1]]
+            rows = []
+            for username in names:
+                check(
+                    username == "root" or username in c["users"], "Usuário inexistente"
+                )
+                value = auth.attributes(s, username)
+                label = {1: "Common", 2: "Operator", 3: "Administrator"}[value["level"]]
+                rows.append(
+                    (
+                        username,
+                        label,
+                        value["profile"],
+                        value["reenter"],
+                        value["info"] or "-",
+                    )
+                )
+            return table("Name Level Profile Reenter Append", rows)
         if h == "ip":
             if a[1] == "routing-table":
                 return table(

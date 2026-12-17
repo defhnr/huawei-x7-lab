@@ -20,7 +20,7 @@ Os dois modos usam o mesmo banco e os mesmos comandos de configuração. O insta
 
 No console direto, digite `?` ou `display ?` e pressione Enter para ajuda. `quit` sobe um nível; no modo usuário, encerra o console. Ctrl+C cancela a entrada atual. TAB, histórico por setas e paginação próprios do simulador continuam exclusivos do modo SSH; o console direto usa a edição normal do terminal.
 
-Para instalar manualmente em uma cópia nova pelo PowerShell, use os comandos abaixo. A revisão 0.3.0 foi testada em CPython 3.12.16 com AsyncSSH 2.24.2, em Linux. Os lançadores `.bat` foram revisados, mas sua execução nativa no Windows ainda precisa de validação.
+Para instalar manualmente em uma cópia nova pelo PowerShell, use os comandos abaixo. A revisão 0.3.1 foi testada em CPython 3.12.16 com AsyncSSH 2.24.2, em Linux. Os lançadores `.bat` foram revisados, mas sua execução nativa no Windows ainda precisa de validação.
 
 ```powershell
 uv venv --python 3.12
@@ -42,7 +42,21 @@ ssh -p 6001 root@127.0.0.1
 
 Confirme a chave local na primeira conexão. O usuário inicial é **root** e a senha inicial é **admin123**, tanto no console direto quanto no SSH. Antes de usar a CLI, o laboratório exige uma nova senha e sua confirmação. Depois disso, use a senha escolhida. A credencial antiga `lab` / `lab` deixou de ser utilizada.
 
-Use uma senha fictícia de 12 a 64 caracteres ASCII, com maiúscula, minúscula, número e símbolo, sem espaços. A senha não aparece durante a digitação. Usuários criados com `terminal user name` também podem entrar no console e no SSH local e devem trocar a senha no primeiro acesso. Usuários antigos preservam suas credenciais. Não há níveis de privilégio diferentes entre contas.
+Use uma senha fictícia de 12 a 128 caracteres ASCII, com maiúscula, minúscula, número e símbolo, sem espaços. A senha não aparece durante a digitação. Usuários criados com `terminal user name` também podem entrar no console e no SSH local e devem trocar a senha no primeiro acesso. Usuários antigos preservam suas credenciais e recebem nível Administrator quando não têm um nível cadastrado.
+
+### Usuários locais
+
+O cadastro por `terminal user name` pede nome, senha, confirmação, perfil, nível, número de reentradas e informação adicional. Depois pergunta se deseja cadastrar outro usuário. Senhas e campos inválidos podem ser corrigidos no mesmo fluxo. Ctrl+C cancela o cadastro incompleto.
+
+O perfil disponível é `root`, selecionado por padrão ao pressionar Enter. O nome do perfil não concede o acesso especial da conta `root`. Os níveis abaixo são aplicados pela CLI como um modelo didático:
+
+| Nível | Permissões no simulador |
+|---|---|
+| 1 — Common User | Consultas e navegação entre os modos de consulta |
+| 2 — Operator | Configuração de rede e serviços FTTH; sem gestão de contas, `sysman`, relógio, reboot ou limpeza da configuração salva |
+| 3 — Administrator | Administração dos comandos suportados; cria e remove apenas contas de nível inferior |
+
+A conta inicial `root` pode criar administradores e não pode ser removida. `display terminal user all` ou `display terminal user name NOME` mostra nível, perfil, reentradas e informação adicional. O limite de reentradas (0–4) é registrado como dado cadastral; o laboratório ainda não limita as sessões simultâneas por esse valor. Perfis personalizados e a autorização completa de uma OLT não estão implementados.
 
 Em clientes gráficos use SSH, host 127.0.0.1, porta 6001, usuário root e terminal interativo VT100/xterm. A chave fica em `data/host_key`. A escuta é exclusiva de loopback. Qualquer usuário local com credenciais válidas pode alterar o cenário. Use apenas dados fictícios.
 
@@ -102,7 +116,7 @@ A bancada representa as conexões físicas; o provisionamento é feito na CLI. U
 
 ### Compatibilidade com configurações iniciais
 
-A versão 0.3.0 aceita VLAN sem tipo explícito, adotando `smart`, agregação com porta mestre e `add-member`, os comandos `sysman` de serviços e origem `any-interface`, FEC por porta e os comandos globais `xpon port ont-auto-find all` e `xpon ont-fec all`. As operações globais atuam nas placas GPON presentes e confirmadas. FEC é um estado de configuração simulado; não há correção real de bits.
+A partir da versão 0.3.0, o laboratório aceita VLAN sem tipo explícito, adotando `smart`, agregação com porta mestre e `add-member`, os comandos `sysman` de serviços e origem `any-interface`, FEC por porta e os comandos globais `xpon port ont-auto-find all` e `xpon ont-fec all`. As operações globais atuam nas placas GPON presentes e confirmadas. FEC é um estado de configuração simulado; não há correção real de bits.
 
 A senha extended BIOS é configurada de forma interativa com `sysman security extended-bios password all`. O laboratório exige de 12 a 15 caracteres, usando as mesmas regras de composição das demais senhas, e armazena apenas uma derivação com sal. Não há BIOS real ou menu de recuperação implementado.
 
@@ -134,7 +148,7 @@ A exportação JSON não inclui usuários, chaves, bancada ou histórico. Após 
 
 ## Testes e limitações
 
-A versão 0.3.0 passou em **35 testes com CPython 3.12.16 e AsyncSSH 2.24.2, em Linux**, incluindo troca inicial de senha, sessões SSH reais, migração de dados, configuração inicial e persistência. Os lançadores Windows foram revisados, mas a execução nativa ainda precisa de validação.
+A versão 0.3.1 passou em **45 testes com CPython 3.12.16 e AsyncSSH 2.24.2, em Linux**, incluindo cadastro completo de usuários por SSH, validação de campos, permissões por nível, troca inicial de senha, migração de dados, configuração inicial e persistência. Os lançadores Windows foram revisados, mas a execução nativa ainda precisa de validação.
 
 Para executar os testes após a instalação:
 
@@ -145,7 +159,7 @@ Para executar os testes após a instalação:
 Os testes usam bancos temporários e portas locais escolhidas pelo sistema, sem acessar seus dados de aula ou disputar a porta 6001.
 
 - A CLI cobre um subconjunto. Prompts, texto de erro, tabelas, confirmações, IDs automáticos, faixas de valores e fluxos interativos são aproximações. A sintaxe exata do curso e a imagem SPC200 não foram comparadas em hardware. Não há garantia de compatibilidade com todos os comandos das aulas.
-- Sem CLI completa de AAA, níveis de usuário, SNMP, QoS/traffic tables, multicast, IPv6, atualização de firmware, TFTP/FTP, scripts em lote ou pipeline de filtros. As regras de senha e os fluxos de login são aproximações educacionais. Nenhuma senha de provedor deve ser usada.
+- Sem CLI completa de AAA, perfis personalizados, limite efetivo de reentradas, SNMP, QoS/traffic tables, multicast, IPv6, atualização de firmware, TFTP/FTP, scripts em lote ou pipeline de filtros. Os níveis de acesso, as regras de senha e os fluxos de login são aproximações educacionais. Nenhuma senha de provedor deve ser usada.
 - Sem aprendizado MAC dinâmico, negociação LACP, failover temporizado, tabela de rotas conectadas, tráfego ou telemetria real. Grupos LACP registram portas mestre e membros, sem negociar com outro equipamento. O estado do serviço considera ONT, perfil e presença de uplink na VLAN. O diagnóstico de VLAN nativa é simplificado.
 - Limites didáticos incluem VLAN 1–4094, ONT-ID 0–127, perfis 0–1023, T-CONT 1–7, GEM 0–31 e linhas interativas de até 512 caracteres. Uma WAN de internet e um intervalo roteado por ONT. O serviço não implementa todos os modos de tags, autenticação LOID, perfis nativos ou comandos OMCI.
 

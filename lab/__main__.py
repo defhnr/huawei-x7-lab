@@ -111,7 +111,7 @@ def console(input_fn=None, password_fn=None, output=None):
         if cli.pending is not None:
             if out.startswith("  Failure:"):
                 write(out)
-                prompt = "Password: " if cli.creating else "Input: "
+                prompt = cli.input_prompt()
             else:
                 prompt = out
         elif out:
@@ -213,7 +213,9 @@ async def shell(proc):
                 pos = 0
                 if cli.pending is not None:
                     prompt = out + (
-                        "\r\nPassword: " if out.startswith("  Failure:") else ""
+                        "\r\n" + cli.input_prompt()
+                        if out.startswith("  Failure:")
+                        else ""
                     )
                     write(prompt)
                     continue

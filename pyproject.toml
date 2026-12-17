@@ -1,5 +1,5 @@
 ﻿[project]
 name = "huawei-x7-lab"
-version = "0.3.0"
+version = "0.3.1"
 requires-python = ">=3.11"
 dependencies = ["asyncssh==2.24.2"]

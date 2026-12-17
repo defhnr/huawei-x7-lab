@@ -170,7 +170,7 @@ save""")
 
     def test_user(self):
         self.cmd(
-            "enable\nconfig\nterminal user name\naluno1\nFicticia@12345\nFicticia@12345"
+            "enable\nconfig\nterminal user name\naluno1\nFicticia@12345\nFicticia@12345\nroot\n3\n1\n\nn"
         )
         self.assertIn("aluno1", self.cmd("display terminal user all"))
         self.cmd("terminal user delete aluno1")

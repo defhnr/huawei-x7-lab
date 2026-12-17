@@ -205,7 +205,11 @@ link-aggregation add-member 0/8/0 0/8 1""")
 
     def test_new_user_changes_password_and_removed_session_is_closed(self):
         self.run_commands(
-            "enable\nconfig\nterminal user name\naluno1\n" + PASSWORD + "\n" + PASSWORD
+            "enable\nconfig\nterminal user name\naluno1\n"
+            + PASSWORD
+            + "\n"
+            + PASSWORD
+            + "\nroot\n3\n1\n\nn"
         )
         with state.state() as (s, _):
             self.assertTrue(auth.authenticate(s, "aluno1", PASSWORD))
