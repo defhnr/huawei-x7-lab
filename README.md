@@ -9,13 +9,28 @@ Simulador independente em Python para praticar configuração GPON/FTTH durante 
 
 ## Início rápido no Windows 10 x64
 
-Instale [uv](https://docs.astral.sh/uv/getting-started/installation/) e habilite o cliente OpenSSH do Windows ou use PuTTY/MobaXterm. Na pasta do projeto, execute **iniciar.bat**. Ele prepara um ambiente Python 3.14 local se necessário e inicia o servidor. A instalação inicial pode exigir internet. Com o ambiente pronto, a operação é offline. Deixe essa janela aberta. Ctrl+C encerra o servidor.
+Extraia o ZIP inteiro antes de abrir os arquivos. Instale [uv](https://docs.astral.sh/uv/getting-started/installation/) e escolha como praticar:
 
-Para instalar manualmente em uma cópia nova pelo PowerShell, use os comandos abaixo. A versão testada é CPython 3.14.7 com AsyncSSH 2.24.2.
+| Arquivo | Como funciona |
+|---|---|
+| **praticar.bat** | Abre a CLI diretamente na janela. Não precisa de OpenSSH, PuTTY, porta de rede ou senha de conexão. É o caminho mais simples para começar. |
+| **iniciar.bat** | Inicia o servidor SSH local. Use uma segunda janela ou PuTTY/MobaXterm para se conectar, como nas instruções abaixo. |
+
+Os dois modos usam o mesmo banco e os mesmos comandos de configuração. O instalador prepara Python 3.12 quando precisa criar um ambiente novo; um ambiente existente com Python 3.11 ou superior é preservado. A instalação inicial pode exigir internet. Com as dependências prontas, a prática é offline. Nenhum dos arquivos apaga a pasta de dados.
+
+No console direto, digite `?` ou `display ?` e pressione Enter para ajuda. `quit` sobe um nível; no modo usuário, encerra o console. Ctrl+C cancela a entrada atual. TAB, histórico por setas e paginação próprios do simulador continuam exclusivos do modo SSH; o console direto usa a edição normal do terminal.
+
+Para instalar manualmente em uma cópia nova pelo PowerShell, use os comandos abaixo. A revisão 0.2.0 foi testada em CPython 3.12.16 com AsyncSSH 2.24.2, em Linux. Os lançadores `.bat` foram revisados, mas sua execução nativa no Windows ainda precisa de validação.
 
 ```powershell
-uv venv --python 3.14
-uv pip install -r pyproject.toml
+uv venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r pyproject.toml
+.\.venv\Scripts\python.exe -m lab console
+```
+
+Para usar SSH, habilite o cliente OpenSSH do Windows ou use PuTTY/MobaXterm. Execute **iniciar.bat** ou:
+
+```powershell
 .\.venv\Scripts\python.exe -m lab
 ```
 
@@ -28,6 +43,26 @@ ssh -p 6001 lab@127.0.0.1
 Confirme a chave local na primeira conexão. A senha é **lab**. Em clientes gráficos use SSH, host 127.0.0.1, porta 6001, usuário lab e terminal interativo VT100/xterm. A chave fica em `data/host_key`. A escuta é exclusiva de loopback. Qualquer usuário local com essas credenciais pode alterar o cenário. Use apenas dados fictícios.
 
 O acesso é separado da configuração interna. IPs, usuários virtuais, rotas, remoção de placas e falhas de alimentação não bloqueiam o SSH. A implementação usa AsyncSSH diretamente. O módulo SmartAX do SIMNOS 3.0.1 instalado foi consultado como referência para a tabela de placas. O projeto não importa nem modifica o SIMNOS.
+
+### Porta ocupada e cenários separados
+
+Se a porta 6001 já estiver em uso, o servidor mostra uma orientação e encerra. Você pode usar o console direto ou escolher outra porta; não é necessário encerrar processos desconhecidos:
+
+```powershell
+.\iniciar.bat --port 6002
+```
+
+Na outra janela, conecte com `ssh -p 6002 lab@127.0.0.1`. A escuta continua restrita a 127.0.0.1.
+
+Para manter uma aula separada, use `--data-dir` antes do comando externo:
+
+```powershell
+.\praticar.bat --data-dir "data\Aula 02"
+.\.venv\Scripts\python.exe -m lab --data-dir "data\Aula 02" show
+.\.venv\Scripts\python.exe -m lab --help
+```
+
+Todos os comandos de uma mesma aula devem usar a mesma pasta. O local padrão continua `data/` dentro do projeto. Uma pasta nova inicia um laboratório zerado; abrir uma pasta existente retoma o progresso. Para atualizar uma instalação antiga, feche o laboratório, faça uma cópia da pasta `data` e substitua somente os fontes, sem apagar seus dados. O ZIP distribuído não inclui banco, chave SSH nem checkpoints.
 
 ## Primeiro acesso
 
@@ -175,7 +210,15 @@ Após uma troca de cenário externa, o próximo comando de cada sessão antiga �
 
 ## Testes e limitações
 
-Com o servidor parado, execute `.\.venv\Scripts\python.exe -m unittest -v`. Os testes usam bancos temporários e uma sessão SSH real na porta local 6001. O roteiro cobre inicialização limpa, erros, edição concorrente, bridge, tradução, WAN lógica, dependências, descoberta, falhas, restauração e persistência. Não exige uma OLT.
+Execute `.\.venv\Scripts\python.exe -m unittest -v`. Os testes usam bancos temporários e portas locais livres escolhidas pelo sistema; não disputam a porta 6001 do seu laboratório. O roteiro cobre inicialização limpa, erros, edição concorrente, bridge, tradução, WAN lógica, dependências, descoberta, falhas, restauração, persistência, prática no console, diretório separado e sessões SSH reais. Não exige uma OLT e não acessa seus dados de aula.
+
+### Revisão 0.2.0 — 17/12/2026
+
+- Console direto e arquivo `praticar.bat`, mantendo o modo SSH original.
+- Opções `--port`, `--data-dir` e `--help`, com instruções para porta ocupada e ausência do uv.
+- Instalação das dependências no Python específico da pasta `.venv`.
+- Testes SSH com portas dinâmicas e cobertura dos novos fluxos; 19 testes passaram na revisão e na cópia extraída do pacote final.
+- O estado inicial e o formato do banco foram preservados. Não foram adicionados clientes, configurações prontas, firmware ou conexão a equipamentos reais.
 
 - A CLI cobre um subconjunto. Prompts, texto de erro, tabelas, confirmações, IDs automáticos, faixas de valores e fluxos interativos são aproximações. A sintaxe exata do curso e a imagem SPC200 não foram comparadas em hardware. Não há garantia de compatibilidade com todos os comandos das aulas.
 - Sem CLI completa de AAA, níveis de usuário, SNMP, QoS/traffic tables, multicast, IPv6, atualização de firmware, TFTP/FTP, scripts em lote ou pipeline de filtros. Usuários simulados têm senha derivada com sal e não autenticam no SSH. Nenhuma senha de provedor deve ser usada.
@@ -187,3 +230,4 @@ Com o servidor parado, execute `.\.venv\Scripts\python.exe -m unittest -v`. Os t
 - [Huawei, ficha oficial MA5800](https://carrier.huawei.com/dam/asset/view/ma5800-en.pdf) para plataforma, controladoras e uplinks. [Huawei, diagnóstico de ONUs](https://info.support.huawei.com/network/ptmngsys/Web/tsrev_access/en/content/access/16_gpononu_failure_to_go_online/trouble_515105.html) para associação de SN, porta e descoberta.
 - [Apresentação técnica MA5800, cópia hospedada por terceiro](https://aleashop.es/documentacion/MA5800-Product.pdf#page=12) para as placas. [Commissioning and Configuration Guide V100R017C00](https://www.scribd.com/document/520168578/MA5800-V100R017C00-Commissioning-and-Configuration-Guide-01) para configuração e GPON. [Security Hardening and Maintenance Guide](https://www.scribd.com/document/741036857/MA5800-Security-Hardening-and-Maintenance-Guide-08) para vínculos MAC. Esses guias estão em espelhos externos e não certificam o patch solicitado.
 - [Material de treinamento MA5800](https://ro.scribd.com/document/446055033/GPON-MA5800), [exemplos de provisionamento](https://contrololt.com/docs/huawei-ma5800) e [exemplos de WAN](https://iatecnologia.net/como-provisionar-onu-olt-huawei/) complementam os exemplos de CLI. As variantes apoiadas apenas em material secundário precisam de conferência na referência específica da versão.
+

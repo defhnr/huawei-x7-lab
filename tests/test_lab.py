@@ -174,10 +174,10 @@ save""")
         self.cmd("terminal user delete aluno1")
 
     async def test_ssh(self):
-        async with asyncio.timeout(15), await listen():
+        async with asyncio.timeout(15), await listen(port=0) as listener:
             async with asyncssh.connect(
                 "127.0.0.1",
-                6001,
+                listener.get_port(),
                 username="lab",
                 password="lab",
                 known_hosts=None,

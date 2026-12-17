@@ -1,4 +1,7 @@
+import argparse
 import asyncio
+import errno
+import getpass
 import json
 import os
 import sqlite3
@@ -35,6 +38,46 @@ def execute(cli, line):
             if isinstance(e, ValueError)
             else "Object does not exist or invalid parameter"
         )
+
+
+def console(input_fn=None, password_fn=None, output=None):
+    """Prática local usando o mesmo estado e os mesmos comandos do SSH."""
+    read_line = input_fn or input
+    read_password = password_fn or getpass.getpass
+    write = output or print
+    with state() as (s, _):
+        cli = CLI(s["generation"])
+    write("SmartAX MA5800-X7 | Console local de estudo")
+    write(
+        "Digite ? ou display ? e pressione Enter para ajuda. quit encerra no modo usuário."
+    )
+    prompt = None
+    while not cli.closed:
+        with state() as (s, _):
+            if cli.pending is None:
+                prompt = cli.prompt(s["run"])
+        try:
+            reader = read_password if getattr(cli, "creating", False) else read_line
+            line = reader(prompt)
+        except EOFError:
+            write("")
+            break
+        except KeyboardInterrupt:
+            cli.pending = None
+            cli.creating = False
+            write("\nEntrada cancelada.")
+            continue
+        if cli.pending is None and line.rstrip().endswith("?"):
+            try:
+                write("  " + "  ".join(options(cli.mode, line.rstrip()[:-1])))
+            except ValueError as exc:
+                write("  Failure: " + str(exc))
+            continue
+        out = execute(cli, line)
+        if cli.pending is not None:
+            prompt = out
+        elif out:
+            write(out)
 
 
 async def shell(proc):
@@ -176,7 +219,7 @@ async def shell(proc):
         proc.exit(0)
 
 
-async def listen():
+async def listen(port=6001):
     with state():
         pass
     key = storage.DATA / "host_key"
@@ -185,7 +228,7 @@ async def listen():
     return await asyncssh.create_server(
         Server,
         "127.0.0.1",
-        6001,
+        port,
         server_host_keys=[str(key)],
         process_factory=shell,
         line_editor=False,
@@ -193,10 +236,10 @@ async def listen():
     )
 
 
-async def serve():
-    async with await listen() as server:
+async def serve(port=6001):
+    async with await listen(port) as server:
         print(
-            "Simulador local | ssh -p 6001 lab@127.0.0.1 | Ctrl+C para encerrar",
+            f"Simulador local | ssh -p {server.get_port()} lab@127.0.0.1 | Ctrl+C para encerrar",
             flush=True,
         )
         await server.wait_closed()
@@ -255,15 +298,74 @@ def control(args):
                 physical(s, args)
 
 
-if __name__ == "__main__":
+def port_number(value):
     try:
-        if len(sys.argv) > 1:
-            control(sys.argv[1:])
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "a porta deve ser um número entre 1 e 65535"
+        ) from exc
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError("a porta deve estar entre 1 e 65535")
+    return number
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Laboratório educacional local da Huawei MA5800-X7; não é firmware oficial.",
+        epilog=(
+            "Sem comando: inicia SSH local. console: prática direta, sem servidor SSH. "
+            "Bancada: show, slot, link, connect, disconnect, set. "
+            "Aulas: checkpoint, list, restore, export, import, reboot. "
+            "factory --confirm apaga o cenário ativo; consulte README.md."
+        ),
+    )
+    parser.add_argument(
+        "--port",
+        type=port_number,
+        default=6001,
+        help="porta do SSH local (padrão: 6001)",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        help="pasta dos dados; padrão: data/ na pasta do projeto",
+    )
+    parser.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="comando externo ou console; opções globais antes dele",
+    )
+    args = parser.parse_args(argv)
+    if args.data_dir is not None:
+        storage.DATA = args.data_dir.expanduser().resolve()
+    try:
+        if args.command == ["console"]:
+            console()
+        elif args.command:
+            control(args.command)
         else:
-            asyncio.run(serve())
+            asyncio.run(serve(args.port))
     except KeyboardInterrupt:
-        pass
+        return 0
     except sqlite3.IntegrityError:
-        sys.exit("Checkpoint já existente. Use outro nome.")
-    except (ValueError, KeyError, IndexError, OSError) as exc:
-        sys.exit(f"Erro: {exc}")
+        print("Erro: checkpoint já existente. Use outro nome.", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
+            print(
+                f"Erro: porta {args.port} já está em uso. Feche apenas a outra sessão do laboratório "
+                "ou inicie com: python -m lab --port 6002. Para praticar sem SSH: python -m lab console.",
+                file=sys.stderr,
+            )
+        else:
+            print(f"Erro: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, IndexError, sqlite3.Error) as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

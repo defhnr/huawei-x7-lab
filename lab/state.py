@@ -123,7 +123,7 @@ def restart(s, c):
 
 @contextmanager
 def state():
-    DATA.mkdir(exist_ok=True)
+    DATA.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(DATA / "lab.db")) as db, db:
         db.execute(
             "create table if not exists states(name text primary key, body text)"
