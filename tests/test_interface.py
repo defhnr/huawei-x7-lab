@@ -10,6 +10,7 @@ from unittest.mock import patch
 import asyncssh
 
 from lab import state
+from lab import auth
 from lab.__main__ import console, control, listen, main
 from tests.test_lab import FLOW
 
@@ -20,25 +21,41 @@ class Interface(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.addCleanup(setattr, state, "DATA", state.DATA)
         state.DATA = Path(tmp.name) / "aula" / "dados"
+        with state.state() as (s, _):
+            auth.change_password(s, "root", "RaizFicticia@123")
+
+    def practice(self, lines, **kwargs):
+        read = kwargs.pop("input_fn", lambda prompt: next(lines))
+        passwords = kwargs.pop("password_fn", lambda prompt: "RaizFicticia@123")
+        first = True
+
+        def username_or_command(prompt):
+            nonlocal first
+            if first:
+                first = False
+                return "root"
+            return read(prompt)
+
+        return console(input_fn=username_or_command, password_fn=passwords, **kwargs)
 
     def test_console_provisions_and_preserves_lesson(self):
         lines = iter(FLOW.splitlines() + ["save", "return", "quit", "quit"])
         output = []
-        console(input_fn=lambda prompt: next(lines), output=output.append)
+        self.practice(lines, output=output.append)
         self.assertFalse(any("Failure:" in x for x in output))
         with state.state() as (s, _):
             self.assertEqual(s["run"], s["saved"])
             self.assertIn("1", s["run"]["sp"])
             original = s["run"]
         second = iter(["quit"])
-        console(input_fn=lambda prompt: next(second), output=output.append)
+        self.practice(second, output=output.append)
         with state.state() as (s, _):
             self.assertEqual(original, s["run"])
 
     def test_console_help_and_invalid_input(self):
         lines = iter(["?", "display ?", 'display "?', "not-a-command", "quit"])
         output = []
-        console(input_fn=lambda prompt: next(lines), output=output.append)
+        self.practice(lines, output=output.append)
         self.assertTrue(any("version" in x for x in output))
         self.assertTrue(any("Failure:" in x for x in output))
         with state.state() as (s, _):
@@ -56,7 +73,7 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                 "quit",
             ]
         )
-        passwords = iter(["ficticio123", "ficticio123"])
+        passwords = iter(["RaizFicticia@123", "Ficticia@12345", "Ficticia@12345"])
         prompts = []
         output = []
 
@@ -64,13 +81,13 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             prompts.append(prompt)
             return next(passwords)
 
-        console(
-            input_fn=lambda prompt: next(lines),
+        self.practice(
+            lines,
             password_fn=password,
             output=output.append,
         )
-        self.assertEqual(len(prompts), 2)
-        self.assertNotIn("ficticio123", "\n".join(output))
+        self.assertEqual(len(prompts), 3)
+        self.assertNotIn("Ficticia@12345", "\n".join(output))
         with state.state() as (s, _):
             self.assertIn("aluno1", s["run"]["users"])
 
@@ -94,7 +111,7 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                 raise x
             return x
 
-        console(input_fn=read, output=output.append)
+        self.practice(None, input_fn=read, output=output.append)
         self.assertTrue(any("Entrada cancelada" in x for x in output))
         self.assertTrue(any("100" in x for x in output))
         with state.state() as (s, _):
@@ -102,6 +119,7 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(s["run"]["users"])
 
     def test_help_does_not_create_database(self):
+        state.DATA = state.DATA / "help"
         with contextlib.redirect_stdout(io.StringIO()) as output:
             with self.assertRaises(SystemExit) as exc:
                 main(["--help"])
@@ -123,6 +141,7 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("1", s["slots"])
 
     def test_invalid_port_is_rejected_without_creating_data(self):
+        state.DATA = state.DATA / "invalid"
         for port in ["0", "65536", "abc"]:
             with self.subTest(port=port), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as exc:
@@ -153,8 +172,8 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                 async with asyncssh.connect(
                     "127.0.0.1",
                     listener.get_port(),
-                    username="lab",
-                    password="lab",
+                    username="root",
+                    password="RaizFicticia@123",
                     known_hosts=None,
                     client_keys=None,
                 ) as conn:

@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import warnings
+from copy import deepcopy
 from pathlib import Path
 
 with warnings.catch_warnings():
@@ -16,16 +17,27 @@ with warnings.catch_warnings():
     import asyncssh
 
 from . import state as storage
+from . import auth
 from .cli import CLI, options, render
-from .state import check, factory, physical, restart, state
+from .state import check, factory, physical, restart, state, upgrade
 
 
 class Server(asyncssh.SSHServer):
+    def connection_made(self, conn):
+        self.conn = conn
+
     def password_auth_supported(self):
         return True
 
     def validate_password(self, username, password):
-        return username == "lab" and password == "lab"
+        with state() as (s, _):
+            accepted = auth.authenticate(s, username, password)
+            if accepted:
+                self.conn.set_extra_info(
+                    lab_credential=deepcopy(auth.record(s, username)),
+                    lab_generation=s["generation"],
+                )
+            return accepted
 
 
 def execute(cli, line):
@@ -45,13 +57,36 @@ def console(input_fn=None, password_fn=None, output=None):
     read_line = input_fn or input
     read_password = password_fn or getpass.getpass
     write = output or print
-    with state() as (s, _):
-        cli = CLI(s["generation"])
     write("SmartAX MA5800-X7 | Console local de estudo")
+    write(
+        "Primeiro acesso: usuário root, senha admin123. Use somente senhas fictícias."
+    )
+    for attempt in range(3):
+        try:
+            username = read_line("Login: ")
+            password = read_password("Password: ")
+        except (EOFError, KeyboardInterrupt):
+            write("")
+            return False
+        with state() as (s, _):
+            accepted = auth.authenticate(s, username, password)
+            credential = deepcopy(auth.record(s, username))
+            generation = s["generation"]
+        password = None
+        if accepted:
+            break
+        write("Login recusado.")
+    else:
+        return False
+    with state() as (s, _):
+        if s["generation"] != generation or auth.record(s, username) != credential:
+            write("Credencial ou cenário alterado. Entre novamente.")
+            return False
+        cli = CLI(s["generation"], username)
+        prompt = cli.begin(s)
     write(
         "Digite ? ou display ? e pressione Enter para ajuda. quit encerra no modo usuário."
     )
-    prompt = None
     while not cli.closed:
         with state() as (s, _):
             if cli.pending is None:
@@ -63,8 +98,7 @@ def console(input_fn=None, password_fn=None, output=None):
             write("")
             break
         except KeyboardInterrupt:
-            cli.pending = None
-            cli.creating = False
+            prompt = cli.cancel()
             write("\nEntrada cancelada.")
             continue
         if cli.pending is None and line.rstrip().endswith("?"):
@@ -75,9 +109,14 @@ def console(input_fn=None, password_fn=None, output=None):
             continue
         out = execute(cli, line)
         if cli.pending is not None:
-            prompt = out
+            if out.startswith("  Failure:"):
+                write(out)
+                prompt = "Password: " if cli.creating else "Input: "
+            else:
+                prompt = out
         elif out:
             write(out)
+    return True
 
 
 async def shell(proc):
@@ -91,8 +130,15 @@ async def shell(proc):
                 continue
 
     with state() as (s, _):
-        cli = CLI(s["generation"])
-        prompt = cli.prompt(s["run"])
+        username = proc.get_extra_info("username")
+        if proc.get_extra_info("lab_generation") != s[
+            "generation"
+        ] or proc.get_extra_info("lab_credential") != auth.record(s, username):
+            write("Credencial ou cenário alterado. Reconecte.\r\n")
+            proc.exit(1)
+            return
+        cli = CLI(s["generation"], username)
+        prompt = cli.begin(s)
     if proc.command:
         write("Interactive shell only\r\n")
         proc.exit(1)
@@ -148,9 +194,13 @@ async def shell(proc):
             elif ch in "\r\n\x03":
                 write("\r\n")
                 if ch == "\x03":
-                    cli.pending = None
-                    cli.creating = False
+                    pending = cli.cancel()
                     buf = ""
+                    pos = 0
+                    with state() as (s, _):
+                        prompt = pending or cli.prompt(s["run"])
+                    write(prompt)
+                    continue
                 if (
                     cli.pending is None
                     and buf.strip()
@@ -162,7 +212,9 @@ async def shell(proc):
                 buf = ""
                 pos = 0
                 if cli.pending is not None:
-                    prompt = out
+                    prompt = out + (
+                        "\r\nPassword: " if out.startswith("  Failure:") else ""
+                    )
                     write(prompt)
                     continue
                 if out:
@@ -239,7 +291,7 @@ async def listen(port=6001):
 async def serve(port=6001):
     async with await listen(port) as server:
         print(
-            f"Simulador local | ssh -p {server.get_port()} lab@127.0.0.1 | Ctrl+C para encerrar",
+            f"Simulador local | ssh -p {server.get_port()} root@127.0.0.1 | Ctrl+C para encerrar",
             flush=True,
         )
         await server.wait_closed()
@@ -264,7 +316,10 @@ def control(args):
                     "select body from states where name=?", (key,)
                 ).fetchone()
                 check(row, "Checkpoint inexistente")
-                s.update(json.loads(row[0]) | {"generation": s["generation"] + 1})
+                restored = upgrade(json.loads(row[0]))
+                generation = s["generation"] + 1
+                s.clear()
+                s.update(restored | {"generation": generation})
             case ["factory", "--confirm"]:
                 s.update(factory() | {"generation": s["generation"] + 1})
             case ["reboot"]:
@@ -277,6 +332,7 @@ def control(args):
                 check(
                     isinstance(lines, list) and all(isinstance(x, str) for x in lines)
                 )
+                lines = upgrade_export(lines)
                 tmp = factory()
                 tmp["slots"] = list(map(str, range(1, 12)))
                 cli = CLI()
@@ -296,6 +352,31 @@ def control(args):
                 restart(s, tmp["run"])
             case _:
                 physical(s, args)
+
+
+def upgrade_export(lines):
+    """Aceita o formato de agregação exportado pela versão 0.2."""
+    result = []
+    for line in lines:
+        words = line.split()
+        if (
+            len(words) == 6
+            and words[0] == "link-aggregation"
+            and "-" in words[2]
+            and words[3:] == ["ingress", "workmode", "lacp-static"]
+        ):
+            f, bounds = words[1], words[2].split("-")
+            check(len(bounds) == 2)
+            first, last = int(bounds[0]), int(bounds[1])
+            check(0 <= first < last <= 3)
+            result.append(f"link-aggregation {f} {first} ingress workmode lacp-static")
+            result.extend(
+                f"link-aggregation add-member {f}/{first} {f} {i}"
+                for i in range(first + 1, last + 1)
+            )
+        else:
+            result.append(line)
+    return result
 
 
 def port_number(value):
@@ -341,7 +422,8 @@ def main(argv=None):
         storage.DATA = args.data_dir.expanduser().resolve()
     try:
         if args.command == ["console"]:
-            console()
+            if not console():
+                return 1
         elif args.command:
             control(args.command)
         else:

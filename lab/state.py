@@ -17,7 +17,7 @@ MODELS = {"HG8010H": 1, "HG8245H": 4, "EG8145V5": 4}
 def config():
     return {
         k: {}
-        for k in "boards vlan ip route lag auto dba line srv ont sp native eth users mac".split()
+        for k in "boards vlan ip route lag auto fec services sources dba line srv ont sp native eth users mac".split()
     } | {"name": "huawei"}
 
 
@@ -31,6 +31,7 @@ def factory():
         events=[],
         offset=0,
         generation=0,
+        access={"root": None, "bios": None},
     )
 
 
@@ -47,7 +48,7 @@ def num(v, lo, hi):
 def port(p, up=False):
     check(
         re.fullmatch(r"0/[89]/[0-3]" if up else r"0/[1-7]/(?:[0-9]|1[0-5])", p),
-        "Invalid F/S/P",
+        "Uplink da X7: use 0/8/0..3 ou 0/9/0..3; 0/3 é GPON" if up else "Invalid F/S/P",
     )
     return p
 
@@ -121,6 +122,24 @@ def restart(s, c):
     s.update(run=deepcopy(c), generation=s["generation"] + 1)
 
 
+def upgrade(s):
+    """Migra cenários antigos sem apagar configuração ou checkpoints."""
+    s.setdefault("access", {"root": None, "bios": None})
+    for key in ("run", "saved"):
+        c = s[key]
+        for name in ("fec", "services", "sources"):
+            c.setdefault(name, {})
+        for f, value in list(c["lag"].items()):
+            if isinstance(value, str):
+                first, last = map(int, value.split("-"))
+                del c["lag"][f]
+                c["lag"][f + "/" + str(first)] = {
+                    "members": [f + "/" + str(i) for i in range(first, last + 1)],
+                    "direction": "ingress",
+                }
+    return s
+
+
 @contextmanager
 def state():
     DATA.mkdir(parents=True, exist_ok=True)
@@ -130,7 +149,7 @@ def state():
         )
         db.execute("begin immediate")
         row = db.execute("select body from states where name=''").fetchone()
-        s = json.loads(row[0]) if row else factory()
+        s = upgrade(json.loads(row[0])) if row else factory()
         before = alarms(s)
         gen = s["generation"]
         yield s, db

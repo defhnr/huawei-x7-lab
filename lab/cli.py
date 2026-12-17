@@ -1,12 +1,11 @@
-import hashlib
 import ipaddress
 import re
-import secrets
 import shlex
 import time
 from copy import deepcopy
 from datetime import datetime
 
+from . import auth
 from .state import (
     BOARDS,
     alarms,
@@ -70,6 +69,7 @@ board confirm <fs>
 board confirm 0
 vlan <vid> smart
 vlan <vid> standard
+vlan <vid>
 undo vlan <vid>
 port vlan <vid> <fs> <port>
 undo port vlan <vid> <fs> <port>
@@ -80,7 +80,21 @@ interface vlanif <vid>
 ip route-static <network> <mask> <gateway>
 undo ip route-static <network> <mask> <gateway>
 link-aggregation <fs> <range> ingress workmode lacp-static
+link-aggregation <fs> <range> egress-ingress workmode lacp-static
+link-aggregation add-member <master> <fs> <port>
+undo link-aggregation add-member <master> <fs> <port>
 undo link-aggregation <fs> <range>
+sysman server source ssh any-interface
+sysman server source telnet any-interface
+sysman service ssh enable
+sysman service ssh disable
+sysman service telnet enable
+sysman service telnet disable
+sysman security extended-bios password all
+xpon port ont-auto-find all enable
+xpon port ont-auto-find all disable
+xpon ont-fec all enable
+xpon ont-fec all disable
 mac-address static service-port <index> <mac>
 undo mac-address static service-port <index> <mac>
 undo service-port <index>""",
@@ -92,6 +106,13 @@ auto-neg <port> disable""",
 undo ip address""",
     "gpon": """port <port> ont-auto-find enable
 port <port> ont-auto-find disable
+port <port> fec enable
+port <port> fec disable
+port flex-mode <port> combo-pon xgs/g wdm
+xpon port ont-auto-find all enable
+xpon port ont-auto-find all disable
+xpon ont-fec all enable
+xpon ont-fec all disable
 display port state <port>
 display ont autofind <port>
 display ont info <port> all
@@ -262,8 +283,19 @@ def render(c):
         lines.append(f"vlan {v} {d['type']}")
         for p in d["ports"]:
             lines.append(f"port vlan {v} {p[:3]} {p[-1]}")
-    for f, r in c["lag"].items():
-        lines.append(f"link-aggregation {f} {r} ingress workmode lacp-static")
+    for master, group in c["lag"].items():
+        f, n = master.rsplit("/", 1)
+        lines.append(
+            f"link-aggregation {f} {n} {group['direction']} workmode lacp-static"
+        )
+        for member in group["members"]:
+            if member != master:
+                mf, mn = member.rsplit("/", 1)
+                lines.append(f"link-aggregation add-member {master} {mf} {mn}")
+    for proto, source in c["sources"].items():
+        lines.append(f"sysman server source {proto} {source}")
+    for proto, enabled in c["services"].items():
+        lines.append(f"sysman service {proto} {'enable' if enabled else 'disable'}")
     for p, v in c["eth"].items():
         lines.extend(["interface mpu " + p[:3], f" auto-neg {p[-1]} {v}", " quit"])
     for f, ip in c["ip"].items():
@@ -280,6 +312,9 @@ def render(c):
             for p in c["auto"]
             if p.startswith(f + "/")
         ]
+        block.extend(
+            f" port {p[4:]} fec enable" for p in c["fec"] if p.startswith(f + "/")
+        )
         for key, o in c["ont"].items():
             if key.startswith(f + "/"):
                 block.append(
@@ -349,13 +384,33 @@ def validate(c):
 
 
 class CLI:
-    def __init__(self, gen=0):
+    def __init__(self, gen=0, username=None):
         self.mode = "user"
         self.gen = gen
         self.ctx = ""
         self.pending = None
         self.draft = None
         self.closed = False
+        self.creating = False
+        self.username = username
+        self.login_required = False
+        self.credential = None
+
+    def begin(self, s):
+        self.credential = deepcopy(auth.record(s, self.username))
+        self.login_required = auth.must_change(s, self.username)
+        if self.login_required:
+            self.pending = ["login-password"]
+            self.creating = True
+            return (
+                "Primeiro acesso: altere a senha antes de usar a CLI.\nNew password: "
+            )
+        return self.prompt(s["run"])
+
+    def cancel(self):
+        self.pending = ["login-password"] if self.login_required else None
+        self.creating = self.login_required
+        return "New password: " if self.login_required else None
 
     def prompt(self, c):
         suffix = {
@@ -372,8 +427,20 @@ class CLI:
 
     def run(self, s, line):
         if self.gen != s["generation"]:
-            self.__init__(s["generation"])
+            username = self.username
+            self.__init__(s["generation"], username)
+            if username is not None:
+                self.closed = True
+                return "Lab restored. Reconecte para autenticar no cenário atual."
             return "Lab restored. Session reset."
+        if self.username is not None:
+            if auth.record(s, self.username) != self.credential:
+                self.closed = True
+                self.pending = None
+                self.creating = False
+                return "Credencial alterada ou usuário removido. Reconecte."
+            if self.login_required and self.pending is None:
+                return self.begin(s)
         if self.pending is not None:
             return self.answer(s, line)
         if not line.strip():
@@ -408,6 +475,10 @@ class CLI:
         if a[:3] == ["terminal", "user", "name"]:
             self.pending = []
             return "User Name(length<6,15>): "
+        if a == ["sysman", "security", "extended-bios", "password", "all"]:
+            self.pending = ["bios-password"]
+            self.creating = True
+            return "Extended BIOS password (12..15): "
         new = deepcopy(c)
         out = self.change(s, new, a)
         validate(new)
@@ -416,6 +487,32 @@ class CLI:
 
     def answer(self, s, line):
         a = self.pending
+        if a and a[0] in ("login-password", "bios-password"):
+            kind = a[0]
+            try:
+                auth.policy(line, 15 if kind == "bios-password" else 64)
+                if len(a) == 1:
+                    if kind == "login-password":
+                        check(
+                            not auth.authenticate(s, self.username, line),
+                            "Use uma senha diferente",
+                        )
+                    self.pending = [kind, line]
+                    return "Confirm password: "
+                check(a[1] == line, "Passwords differ; digite uma nova senha")
+                if kind == "login-password":
+                    auth.change_password(s, self.username, line)
+                    self.credential = deepcopy(auth.record(s, self.username))
+                    self.login_required = False
+                else:
+                    s["access"]["bios"] = auth.encode(line)
+                self.pending = None
+                self.creating = False
+                return "  Senha atualizada no laboratório."
+            except ValueError:
+                self.pending = [kind]
+                self.creating = True
+                raise
         self.pending = None
         if a and a[0] in ("erase", "reboot") and not getattr(self, "creating", False):
             if line.lower() != "y":
@@ -429,23 +526,24 @@ class CLI:
         self.creating = False
         if len(a) == 0:
             check(len(name(line)) in range(6, 16))
+            check(
+                line != "root" and line not in s["run"]["users"], "Usuário já existente"
+            )
             self.pending = [line]
             self.creating = True
-            return "User Password(length<6,15>): "
+            return "User Password(length<12,64>): "
         if len(a) == 1:
-            check(6 <= len(line) <= 15)
+            auth.policy(line)
             self.pending = a + [line]
             self.creating = True
             return "Confirm Password: "
         check(a[1] == line, "Passwords differ")
-        salt = secrets.token_bytes(16)
         add(
             s["run"]["users"],
             a[0],
-            salt.hex()
-            + hashlib.pbkdf2_hmac("sha256", line.encode(), salt, 200000).hex(),
+            {"hash": auth.encode(line), "must_change": True},
         )
-        return "  Lab: local user recorded (simulation only)"
+        return "  Usuário local criado; a senha deverá ser alterada no primeiro login."
 
     def change(self, s, c, a):
         h = a[0]
@@ -458,6 +556,7 @@ class CLI:
             check(2000 <= dt.year <= 2099)
             s["offset"] = dt.timestamp() - time.time()
         elif h == "terminal":
+            check(a[3] != "root", "O usuário root não pode ser removido")
             del c["users"][a[3]]
         elif h == "board":
             ids = [
@@ -498,6 +597,26 @@ class CLI:
                 c["ip"][self.ctx] = " ".join(a[2:])
         elif self.mode == "mpu":
             c["eth"][port(self.ctx + "/" + a[1], True)] = a[2]
+        elif h == "xpon":
+            targets = [
+                f"0/{i}/{p}" for i in c["boards"] if ready(s, i) for p in range(16)
+            ]
+            check(
+                targets,
+                "Confirme uma placa GPON presente antes de usar o comando global",
+            )
+            target = c["auto" if a[1] == "port" else "fec"]
+            for p in targets:
+                if a[-1] == "enable":
+                    target[p] = True
+                else:
+                    target.pop(p, None)
+        elif h == "sysman":
+            if a[1] == "service":
+                c["services"][a[2]] = a[3] == "enable"
+            else:
+                c["sources"][a[3]] = a[4]
+            return "  Configuração simulada. Nenhum serviço de rede real foi aberto ou fechado."
         elif self.mode == "gpon":
             return self.gpon(s, c, a)
         elif self.mode in ("srv", "line"):
@@ -548,6 +667,9 @@ class CLI:
                 case ["vlan", v, t]:
                     add(c["vlan"], vid(v), dict(type=t, ports=[]))
                 case ["vlan", v]:
+                    if not undo:
+                        add(c["vlan"], vid(v), {"type": "smart", "ports": []})
+                        return
                     check(
                         not c["vlan"][v]["ports"] and "vlanif " + v not in c["ip"],
                         "VLAN in use",
@@ -569,17 +691,48 @@ class CLI:
                         del c["route"][r]
                     else:
                         add(c["route"], r, True)
-                case ["link-aggregation", f, r, *_]:
-                    check(
-                        re.fullmatch("0/[89]", f)
-                        and re.fullmatch("[0-3]-[0-3]", r)
-                        and r[0] < r[2]
-                    )
+                case ["link-aggregation", "add-member", master, f, n]:
+                    member = port(f + "/" + num(n, 0, 3), True)
+                    check(ready(s, member.split("/")[1]), "Uplink offline")
+                    group = c["lag"][master]
                     if undo:
-                        check(c["lag"][f] == r)
-                        del c["lag"][f]
+                        check(
+                            member != master,
+                            "Remova o grupo para remover a porta mestre",
+                        )
+                        group["members"].remove(member)
                     else:
-                        add(c["lag"], f, r)
+                        check(
+                            not any(member in g["members"] for g in c["lag"].values()),
+                            "Porta já agregada",
+                        )
+                        group["members"].append(member)
+                case ["link-aggregation", f, r, *tail]:
+                    bounds = r.split("-")
+                    check(1 <= len(bounds) <= 2)
+                    first, last = int(num(bounds[0], 0, 3)), int(num(bounds[-1], 0, 3))
+                    check(first <= last)
+                    master = port(f + "/" + str(first), True)
+                    members = [
+                        port(f + "/" + str(i), True) for i in range(first, last + 1)
+                    ]
+                    check(ready(s, master.split("/")[1]), "Uplink offline")
+                    if undo:
+                        if len(bounds) == 2:
+                            check(c["lag"][master]["members"] == members)
+                        del c["lag"][master]
+                    else:
+                        check(
+                            not any(
+                                p in g["members"]
+                                for p in members
+                                for g in c["lag"].values()
+                            ),
+                            "Porta já agregada",
+                        )
+                        add(
+                            c["lag"], master, {"members": members, "direction": tail[0]}
+                        )
                 case _:
                     raise ValueError("Not implemented")
 
@@ -674,11 +827,17 @@ class CLI:
     def gpon(self, s, c, a):
         check(ready(s, self.ctx[2]), "Board offline")
         if a[0] == "port":
+            if a[1] == "flex-mode":
+                num(a[2], 0, 15)
+                raise ValueError(
+                    "H901GPSF é GPON: combo-pon exige uma placa XGS/GPON compatível, ausente nesta bancada X7"
+                )
             p = port(self.ctx + "/" + a[1])
+            target = c["fec" if a[2] == "fec" else "auto"]
             if a[-1] == "enable":
-                c["auto"][p] = True
+                target[p] = True
             else:
-                c["auto"].pop(p, None)
+                target.pop(p, None)
             return
         if a[1] == "add":
             p = port(self.ctx + "/" + a[2])
@@ -800,7 +959,7 @@ class CLI:
                 ],
             )
         if h == "terminal":
-            return table("Name", [(k,) for k in c["users"]])
+            return table("Name", [(k,) for k in ["root", *c["users"]]])
         if h == "ip":
             if a[1] == "routing-table":
                 return table(
@@ -808,7 +967,13 @@ class CLI:
                 )
             return table("Interface Address", c["ip"].items())
         if h == "link-aggregation":
-            return table("F/S Ports", c["lag"].items())
+            return table(
+                "Master Members Direction",
+                [
+                    (k, ",".join(g["members"]), g["direction"])
+                    for k, g in c["lag"].items()
+                ],
+            )
         if h == "alarm":
             return (
                 "\n".join(sorted(alarms(s)) if a[1] == "active" else s["events"])
@@ -851,12 +1016,13 @@ class CLI:
                 )
             p = port(self.ctx + "/" + a[-1])
             return table(
-                "F/S/P State Auto-find Upstream(Mbit/s)",
+                "F/S/P State Auto-find FEC Upstream(Mbit/s)",
                 [
                     (
                         p,
                         "Normal" if ready(s, p[2]) else "Offline",
                         "enable" if p in c["auto"] else "disable",
+                        "enable" if p in c["fec"] else "disable",
                         load(s, p),
                     )
                 ],

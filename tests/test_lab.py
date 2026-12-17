@@ -169,7 +169,9 @@ save""")
         self.assertEqual(original, self.cmd("display saved-configuration"))
 
     def test_user(self):
-        self.cmd("enable\nconfig\nterminal user name\naluno1\nabc123\nabc123")
+        self.cmd(
+            "enable\nconfig\nterminal user name\naluno1\nFicticia@12345\nFicticia@12345"
+        )
         self.assertIn("aluno1", self.cmd("display terminal user all"))
         self.cmd("terminal user delete aluno1")
 
@@ -178,8 +180,8 @@ save""")
             async with asyncssh.connect(
                 "127.0.0.1",
                 listener.get_port(),
-                username="lab",
-                password="lab",
+                username="root",
+                password="admin123",
                 known_hosts=None,
                 client_keys=None,
             ) as conn:
@@ -189,7 +191,9 @@ save""")
                     p.stdin.write(line)
                     return await p.stdout.readuntil(end)
 
-                await send("", "huawei>")
+                await send("", "New password: ")
+                await send("Ficticia@12345\r", "Confirm password: ")
+                await send("Ficticia@12345\r", "huawei>")
                 self.assertIn("version", await send("dis ?", "version"))
                 self.assertIn("SPC200", await send("ver\r", "SPC200"))
                 await send("\x1b[A\r", "SPC200")
@@ -292,7 +296,7 @@ commit""")
         self.cmd(
             "undo ip route-static 0.0.0.0 0 192.0.2.1\nlink-aggregation 0/8 0-1 ingress workmode lacp-static"
         )
-        self.assertIn("0-1", self.cmd("display link-aggregation all"))
+        self.assertIn("0/8/1", self.cmd("display link-aggregation all"))
         self.cmd("undo link-aggregation 0/8 0-1")
         self.assertIn(
             "disable",
